@@ -1,4 +1,7 @@
-/* RUBIX TENNIS 2.0 — Leaflet map engine */
+/* ============================================================
+   RUBIX TENNIS 2.0 — app.js
+   Map engine: real-time geolocation + clustering + fly-to
+   ============================================================ */
 
 /* ── ICONS ──────────────────────────────────────────── */
 const ICONS = {
@@ -16,7 +19,9 @@ const ICONS = {
   shield:'<path d="M12 3.5 5 6.5v5c0 4.4 3 8 7 9.5 4-1.5 7-5.1 7-9.5v-5l-7-3Z"/>',
   shield2:'<path d="M12 3.5 5 6.5v5c0 4.4 3 8 7 9.5 4-1.5 7-5.1 7-9.5v-5l-7-3Z"/><path d="m9 12 2 2 4-4"/>',
   wallet:'<rect x="3.5" y="6.5" width="17" height="13" rx="3"/><path d="M3.5 10.5h17M16 15h1.5"/>',
-  bell:'<path d="M18 16V11a6 6 0 1 0-12 0v5l-2 3h16l-2-3ZM10 21h4"/>'
+  bell:'<path d="M18 16V11a6 6 0 1 0-12 0v5l-2 3h16l-2-3ZM10 21h4"/>',
+  locate:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
+  layers:'<path d="M12 3 2 9l10 6 10-6-10-6Z"/><path d="m2 15 10 6 10-6M2 12l10 6 10-6"/>'
 };
 function ico(n, cls){
   return '<svg class="'+(cls||'')+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">'+(ICONS[n]||'')+'</svg>';
@@ -38,20 +43,8 @@ const timeAgo = ts => {
 };
 const escapeHTML = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-/* ── REAL ACCRA DATA (OSM coordinates) ──────────────── */
-/* Coordinates sourced from OpenStreetMap:
-   Health Conscious Tennis Club — 5.53644, -0.22923
-   GAEC Tennis Court             — 5.66878, -0.23214
-   Reach Tennis Club             — 5.63795, -0.25049
-   Stanchart Tennis Club         — 5.57201, -0.19091
-   AMTEC tennis Club             — 5.58706, -0.18234
-   BcCardio Social Tennis        — 5.55126, -0.19346  */
-
-const DB = {
-  users: [],
-  courts: [],
-  tournaments: []
-};
+/* ── REAL ACCRA DATA ────────────────────────────────── */
+const DB = { users: [], courts: [], tournaments: [] };
 
 function mkUser(o){
   const initials = (o.name||'? ?').split(' ').map(w=>w[0]).slice(0,2).join('').toUpperCase();
@@ -136,7 +129,14 @@ function roleBadges(user){
 }
 
 /* ── APP STATE ──────────────────────────────────────── */
-const APP = { screen:'gate', tab:'home', map:null, markers:[] };
+const APP = {
+  screen:'gate', tab:'home',
+  map:null, markers:[], clusterGroup:null,
+  userMarker:null, accuracyCircle:null,
+  tileLayer:null, layerControl:null,
+  locateControl:null,
+  watchId:null
+};
 function me(){ return DB.users.find(u => u.id==='me'); }
 
 /* ── TOAST ──────────────────────────────────────────── */
@@ -150,72 +150,286 @@ function toast(msg){
   _toastTimer = setTimeout(()=>el.classList.remove('is-on'), 2200);
 }
 
-/* ── LEAFLET MAP ENGINE ─────────────────────────────── */
+/* ============================================================
+   LEAFLET MAP ENGINE — real geolocation + clustering
+   ============================================================ */
+
 function destroyMap(){
-  if(APP.map){ APP.map.remove(); APP.map = null; APP.markers = []; }
+  if(APP.watchId != null && APP.map){
+    APP.map.stopLocate();
+    APP.watchId = null;
+  }
+  if(APP.map){
+    APP.map.remove();
+  }
+  APP.map = null;
+  APP.markers = [];
+  APP.clusterGroup = null;
+  APP.userMarker = null;
+  APP.accuracyCircle = null;
+  APP.tileLayer = null;
+  APP.layerControl = null;
+  APP.locateControl = null;
+}
+
+function buildPlayerPopup(p){
+  return `
+    <div class="rx-popup">
+      <div class="rx-popup__head">
+        <div class="rx-popup__av" style="--c1:hsl(${p.hue},60%,58%);--c2:hsl(${p.hue},60%,38%)">
+          <span>${p.initials}</span>
+        </div>
+        <div class="rx-popup__meta">
+          <div class="rx-popup__name">${escapeHTML(p.name)}
+            ${p.verified?'<span class="verified">✓</span>':''}
+            ${roleBadges(p)}
+          </div>
+          <div class="rx-popup__sub">UTR ${p.utr.toFixed(2)} · ${p.wins}W–${p.losses}L</div>
+          <div class="rx-popup__loc">${escapeHTML(p.city)}</div>
+        </div>
+      </div>
+      <button class="btn btn--primary btn--sm btn--block" data-request="${p.id}">Challenge</button>
+    </div>`;
+}
+
+function buildCourtPopup(c){
+  return `
+    <div class="rx-popup">
+      <div class="rx-popup__head">
+        <div class="rx-popup__av" style="--c1:hsl(${c.hue},55%,55%);--c2:hsl(${c.hue},55%,35%)">
+          ${ico('ball')}
+        </div>
+        <div class="rx-popup__meta">
+          <div class="rx-popup__name">${escapeHTML(c.name)}</div>
+          <div class="rx-popup__sub">★ ${c.rating} · ${c.surface} · ${c.courtCount} courts</div>
+          <div class="rx-popup__loc">${escapeHTML(c.address)}</div>
+        </div>
+      </div>
+      <div class="rx-popup__price">${money(c.price)}<small>/hr</small></div>
+    </div>`;
+}
+
+function createClusterIcon(cluster){
+  const count = cluster.getChildCount();
+  const size = count < 10 ? 36 : count < 50 ? 42 : 48;
+  return L.divIcon({
+    html: `<div class="rx-cluster" style="width:${size}px;height:${size}px;font-size:${size*0.35}px">${count}</div>`,
+    className: '',
+    iconSize: [size, size],
+    iconAnchor: [size/2, size/2]
+  });
 }
 
 function initMap(){
   destroyMap();
   const mapEl = $('#map');
-  if(!mapEl) return;
+  if(!mapEl || typeof L === 'undefined') return;
 
   APP.map = L.map('map', {
     center: [5.5700, -0.1900],
     zoom: 13,
     zoomControl: false,
     attributionControl: true,
-    preferCanvas: true
+    preferCanvas: true,
+    worldCopyJump: false,
+    tap: false,
+    zoomAnimation: true,
+    fadeAnimation: true,
+    markerZoomAnimation: true
   });
 
-  /* CartoDB Dark Matter — free, no API key */
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-    attribution: '&copy; OpenStreetMap &copy; CARTO',
-    subdomains: 'abcd',
-    maxZoom: 19
+  /* ── Base layers ── */
+  const darkLayer = L.tileLayer(
+    'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+      attribution: '&copy; OpenStreetMap &copy; CARTO',
+      subdomains: 'abcd',
+      maxZoom: 19
+    }
+  );
+
+  const streetsLayer = L.tileLayer(
+    'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
+      maxZoom: 19
+    }
+  );
+
+  darkLayer.addTo(APP.map);
+  APP.tileLayer = darkLayer;
+
+  /* ── Layer control (base map switcher) ── */
+  APP.layerControl = L.control.layers(
+    { 'Dark': darkLayer, 'Streets': streetsLayer },
+    {},
+    { position: 'topright', collapsed: true }
+  ).addTo(APP.map);
+
+  /* ── Scale bar ── */
+  L.control.scale({ imperial: false, position: 'bottomright', maxWidth: 120 }).addTo(APP.map);
+
+  /* ── Locate control ── */
+  APP.locateControl = L.control.locate({
+    position: 'bottomright',
+    flyTo: true,
+    keepCurrentZoomLevel: false,
+    drawCircle: true,
+    locateOptions: {
+      enableHighAccuracy: true,
+      watch: true,
+      maximumAge: 15000,
+      timeout: 20000
+    },
+    strings: { title: 'Find my location' },
+    icon: 'locate'
   }).addTo(APP.map);
 
-  /* Court markers */
+  /* ── Marker cluster group ── */
+  APP.clusterGroup = L.markerClusterGroup({
+    showCoverageOnHover: false,
+    maxClusterRadius: 48,
+    spiderfyOnMaxZoom: true,
+    disableClusteringAtZoom: 17,
+    chunkedLoading: true,
+    chunkInterval: 200,
+    chunkDelay: 50,
+    iconCreateFunction: createClusterIcon
+  });
+
+  /* ── Court markers ── */
   DB.courts.forEach(c => {
     const html = `<div class="rx-pin rx-pin--court"
       style="--c1:hsl(${c.hue},55%,55%);--c2:hsl(${c.hue},55%,35%)">
       ${ico('ball')}</div>`;
     const icon = L.divIcon({ html, className:'', iconSize:[38,38], iconAnchor:[19,19] });
-    const m = L.marker([c.lat, c.lng], { icon }).addTo(APP.map);
-    m.on('click', () => toast(`${c.name} · ${money(c.price)}/hr`));
+    const m = L.marker([c.lat, c.lng], { icon, riseOnHover: true });
+    m.bindPopup(buildCourtPopup(c), { className:'rx-leaflet-popup', maxWidth: 280, closeButton: true });
+    m.on('click', () => {
+      APP.map.flyTo([c.lat, c.lng], 15, { animate: true, duration: 0.8 });
+    });
+    APP.clusterGroup.addLayer(m);
     APP.markers.push(m);
   });
 
-  /* Player markers */
-  DB.users.filter(u => u.id!=='me' && u.lat).forEach(p => {
-    const cls = p.avail==='on' ? '' : p.avail==='soon' ? 'rx-pin--soon' : '';
+  /* ── Player markers ── */
+  DB.users.filter(u => u.id !== 'me' && u.lat).forEach(p => {
+    const cls = p.avail === 'on' ? '' : p.avail === 'soon' ? 'rx-pin--soon' : '';
     const html = `<div class="rx-pin ${cls}"
       style="--c1:hsl(${p.hue},60%,58%);--c2:hsl(${p.hue},60%,38%)">
       ${p.initials}<span class="rx-pin__dot"></span></div>`;
     const icon = L.divIcon({ html, className:'', iconSize:[44,44], iconAnchor:[22,22] });
-    const m = L.marker([p.lat, p.lng], { icon }).addTo(APP.map);
-    m.on('click', () => toast(`${p.name} · UTR ${p.utr.toFixed(2)}`));
+    const m = L.marker([p.lat, p.lng], { icon, riseOnHover: true });
+    m.bindPopup(buildPlayerPopup(p), { className:'rx-leaflet-popup', maxWidth: 280, closeButton: true });
+    m.on('click', () => {
+      APP.map.flyTo([p.lat, p.lng], 16, { animate: true, duration: 0.8 });
+    });
+    APP.clusterGroup.addLayer(m);
     APP.markers.push(m);
   });
 
-  /* "You are here" marker */
+  APP.map.addLayer(APP.clusterGroup);
+
+  /* ── User "you are here" marker + accuracy circle ── */
   const meUser = me();
   const meIcon = L.divIcon({
     html: '<div class="rx-me"><div class="rx-me__ring"></div><div class="rx-me__dot"></div></div>',
-    className:'', iconSize:[20,20], iconAnchor:[10,10]
+    className: '',
+    iconSize: [20, 20],
+    iconAnchor: [10, 10]
   });
-  L.marker([meUser.lat, meUser.lng], { icon: meIcon, interactive:false }).addTo(APP.map);
+  APP.userMarker = L.marker([meUser.lat, meUser.lng], {
+    icon: meIcon,
+    interactive: false,
+    zIndexOffset: 1000
+  }).addTo(APP.map);
 
-  setTimeout(() => APP.map.invalidateSize(), 150);
+  APP.accuracyCircle = L.circle([meUser.lat, meUser.lng], {
+    radius: 0,
+    color: '#D8FF3D',
+    weight: 1,
+    opacity: 0.4,
+    fillColor: '#D8FF3D',
+    fillOpacity: 0.08,
+    dashArray: '4,6',
+    interactive: false
+  }).addTo(APP.map);
+
+  /* ── Start watching position ── */
+  startWatchingPosition();
+
+  /* ── Trigger a locate once on boot ── */
+  setTimeout(() => {
+    APP.map.locate({ setView: false, maxZoom: 16 });
+  }, 600);
+
+  /* ── Invalidate size after layout ── */
+  setTimeout(() => APP.map.invalidateSize(), 200);
 }
 
-/* ── BOTTOM SHEET SNAP LOGIC ────────────────────────── */
+/* ── Real-time position ── */
+function startWatchingPosition(){
+  if(!navigator.geolocation) return;
+  if(APP.watchId != null) navigator.geolocation.clearWatch(APP.watchId);
+
+  APP.watchId = navigator.geolocation.watchPosition(
+    pos => {
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      const acc = pos.coords.accuracy || 30;
+
+      const meUser = me();
+      meUser.lat = lat;
+      meUser.lng = lng;
+
+      if(APP.userMarker){
+        APP.userMarker.setLatLng([lat, lng]);
+      }
+      if(APP.accuracyCircle){
+        APP.accuracyCircle.setLatLng([lat, lng]);
+        APP.accuracyCircle.setRadius(acc);
+      }
+    },
+    err => {
+      // Silent fail — locate control handles UI
+    },
+    { enableHighAccuracy: true, maximumAge: 15000, timeout: 20000 }
+  );
+}
+
+/* ── Fly-to helpers ── */
+function flyToPlayer(playerId){
+  const p = DB.users.find(u => u.id === playerId);
+  if(!p || !APP.map) return;
+  APP.map.flyTo([p.lat, p.lng], 16, { animate: true, duration: 0.9 });
+  // Open popup after fly ends
+  const marker = APP.markers.find(m => {
+    const ll = m.getLatLng();
+    return Math.abs(ll.lat - p.lat) < 1e-6 && Math.abs(ll.lng - p.lng) < 1e-6;
+  });
+  if(marker){
+    APP.map.once('moveend', () => marker.openPopup());
+  }
+}
+
+function flyToCourt(courtId){
+  const c = DB.courts.find(x => x.id === courtId);
+  if(!c || !APP.map) return;
+  APP.map.flyTo([c.lat, c.lng], 15, { animate: true, duration: 0.9 });
+  const marker = APP.markers.find(m => {
+    const ll = m.getLatLng();
+    return Math.abs(ll.lat - c.lat) < 1e-6 && Math.abs(ll.lng - c.lng) < 1e-6;
+  });
+  if(marker){
+    APP.map.once('moveend', () => marker.openPopup());
+  }
+}
+
+/* ── Bottom sheet snap ── */
 function initSheetSnap(){
   const sheet = $('#sheet');
   if(!sheet) return;
 
   const snaps = ['peek','half','full'];
-  let idx = 1; // start at half
+  let idx = 1;
   sheet.dataset.snap = snaps[idx];
 
   let startY = 0, startIdx = idx, dragging = false;
@@ -238,14 +452,13 @@ function initSheetSnap(){
     if(dragging){ dragging = false; sheet.dataset.snap = snaps[idx]; }
   });
 
-  /* Tap the handle to cycle */
   zone?.addEventListener('click', () => {
     idx = (idx + 1) % 3;
     sheet.dataset.snap = snaps[idx];
   });
 }
 
-/* ── MAP OVERLAY (search + chips) ───────────────────── */
+/* ── Map overlay ── */
 function mapOverlayHTML(){
   return `
     <div class="map-overlay">
@@ -265,11 +478,11 @@ function mapOverlayHTML(){
     </div>`;
 }
 
-/* ── PLAYER ROW (inside bottom sheet) ───────────────── */
+/* ── Player row ── */
 function playerRow(p){
   const cls = p.utrMove>=0 ? 'up' : 'down';
   const arrow = p.utrMove>=0 ? '▲' : '▼';
-  return `<div class="prow">
+  return `<div class="prow" data-fly-player="${p.id}">
     <div class="av" style="--c1:hsl(${p.hue},60%,58%);--c2:hsl(${p.hue},60%,38%)">
       <span class="av__ini">${p.initials}</span></div>
     <div class="prow__main">
@@ -286,7 +499,7 @@ function playerRow(p){
   </div>`;
 }
 
-/* ── VIEWS ──────────────────────────────────────────── */
+/* ── Views ──────────────────────────────────────────── */
 function viewGate(){
   return `<div class="gate"><div class="gate__inner">
     <div class="gate__logo">R</div>
@@ -352,7 +565,6 @@ function viewOnboarding(){
   </div>`;
 }
 
-/* ── MAP HOME ───────────────────────────────────────── */
 function viewHome(){
   const avail = DB.users.filter(u => u.id!=='me' && u.roles).sort((a,b)=>a.utr-b.utr);
   return `
@@ -384,7 +596,6 @@ function viewHome(){
     </div>`;
 }
 
-/* ── OTHER TABS ─────────────────────────────────────── */
 function viewPlayers(){
   const all = DB.users.filter(u => u.id!=='me' && u.roles).sort((a,b)=>b.utr-a.utr);
   return `<div class="section-pad" style="padding-top:60px">
@@ -411,7 +622,7 @@ function viewPlayers(){
 function viewCourts(){
   return `<div class="pad" style="padding-top:60px">
     ${DB.courts.map(c=>`
-      <div class="court-card">
+      <div class="court-card" data-fly-court="${c.id}">
         <div class="court-card__img" style="--c1:hsl(${c.hue},55%,55%);--c2:hsl(${c.hue},55%,35%)">
           <div class="court-card__price">${money(c.price)}<small>/hr</small></div>
         </div>
@@ -486,7 +697,7 @@ function viewProfile(){
   </div>`;
 }
 
-/* ── HEADER / TABS ──────────────────────────────────── */
+/* ── Header / tabs ──────────────────────────────────── */
 function renderHeader(){
   const hdr = $('#hdr');
   if(APP.screen !== 'app'){ hdr.innerHTML=''; hdr.className=''; return; }
@@ -519,7 +730,7 @@ function renderTabs(){
   });
 }
 
-/* ── RENDER ─────────────────────────────────────────── */
+/* ── Render ─────────────────────────────────────────── */
 function render(){
   renderHeader();
   renderTabs();
@@ -540,7 +751,7 @@ function render(){
   }
 }
 
-/* ── BIND ───────────────────────────────────────────── */
+/* ── Bind ───────────────────────────────────────────── */
 function bindGate(){
   $$('[data-gate]').forEach(b => {
     b.onclick = () => {
@@ -573,7 +784,7 @@ function bindOnboarding(){
   };
 }
 
-/* ── BOOT ───────────────────────────────────────────── */
+/* ── Boot ───────────────────────────────────────────── */
 (function boot(){
   APP.screen = me().profileComplete ? 'app' : 'gate';
   render();
@@ -584,6 +795,17 @@ function bindOnboarding(){
       reqBtn.classList.add('is-sent');
       reqBtn.textContent = 'Sent';
       toast('Challenge sent 🎾');
+    }
+
+    const flyPlayer = e.target.closest('[data-fly-player]');
+    if(flyPlayer){
+      flyToPlayer(flyPlayer.dataset.flyPlayer);
+    }
+
+    const flyCourt = e.target.closest('[data-fly-court]');
+    if(flyCourt){
+      if(APP.screen !== 'app'){ APP.screen = 'app'; APP.tab = 'home'; render(); }
+      setTimeout(() => flyToCourt(flyCourt.dataset.flyCourt), 300);
     }
   });
 })();
