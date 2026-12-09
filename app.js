@@ -1,6 +1,6 @@
 /* ============================================================
-   RUBIX TENNIS 2.0 — app.js
-   Full build: Leaflet + live geo + shop + all buttons wired
+   RUBIX TENNIS — Ghana Live
+   OpenStreetMap + Real Device Geolocation
    ============================================================ */
 
 /* ── ICONS ──────────────────────────────────────────── */
@@ -49,9 +49,8 @@ const timeAgo = ts => {
 };
 const escapeHTML = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-/* ── ACCRA COORDINATES ──────────────────────────────── */
+/* ── DATA (Accra, Ghana) ────────────────────────────── */
 const ACCRA_CENTER = { lat: 5.5700, lng: -0.1900 };
-
 const DB = { users: [], courts: [], tournaments: [], shop: [] };
 
 function mkUser(o){
@@ -129,7 +128,6 @@ DB.tournaments = [
    date: now()+21*86400000, slots:24, filled:6}
 ];
 
-/* ── VENDOR SHOP ────────────────────────────────────── */
 DB.shop = [
   {id:'s1',title:'Wilson Pro Staff 97 v14',price:149,cond:'Used · Excellent',
    emoji:'🎾',hue:150,sellerId:'p1',place:'East Legon',lat:5.635,lng:-0.155},
@@ -170,15 +168,14 @@ const APP = {
   map:null, markers:[], clusterGroup:null,
   courtMarkers:[], playerMarkers:[], shopMarkers:[],
   userMarker:null, accuracyCircle:null,
-  tileLayer:null, layerControl:null, locateControl:null,
-  watchId:null,
+  geoWatchId:null,
+  geoStatus:'idle',
   mapFilter:'all',
-  mapQuery:'',
-  geoStatus:'idle' // idle | requesting | granted | denied | unsupported
+  mapQuery:''
 };
 function me(){ return DB.users.find(u => u.id==='me'); }
 
-/* ── TOAST / BANNER ─────────────────────────────────── */
+/* ── TOAST ──────────────────────────────────────────── */
 let _toastTimer;
 function toast(msg, kind){
   let el = $('#toast');
@@ -188,19 +185,17 @@ function toast(msg, kind){
   clearTimeout(_toastTimer);
   _toastTimer = setTimeout(()=>el.classList.remove('is-on'), 2600);
 }
-
 function closeLayer(){ const l=$('#layer'); if(l) l.innerHTML=''; }
 
 /* ============================================================
-   LEAFLET MAP ENGINE
+   MAP ENGINE — OpenStreetMap + Real GPS
    ============================================================ */
 function destroyMap(){
-  if(APP.watchId != null){ try{ navigator.geolocation.clearWatch(APP.watchId); }catch(e){} APP.watchId = null; }
+  if(APP.geoWatchId != null){ try{ navigator.geolocation.clearWatch(APP.geoWatchId); }catch(e){} APP.geoWatchId = null; }
   if(APP.map){ try{ APP.map.remove(); }catch(e){} }
   APP.map = null;
   APP.markers = []; APP.courtMarkers = []; APP.playerMarkers = []; APP.shopMarkers = [];
   APP.clusterGroup = null; APP.userMarker = null; APP.accuracyCircle = null;
-  APP.tileLayer = null; APP.layerControl = null; APP.locateControl = null;
 }
 
 function buildPlayerPopup(p){
@@ -279,58 +274,38 @@ function initMap(){
 
   APP.map = L.map('map', {
     center: [ACCRA_CENTER.lat, ACCRA_CENTER.lng],
-    zoom: 12,
-    zoomControl: false, attributionControl: true, preferCanvas: true,
-    tap: false, zoomAnimation: true, fadeAnimation: true, markerZoomAnimation: true
+    zoom: 13,
+    zoomControl: false,
+    attributionControl: true,
+    preferCanvas: true
   });
 
-  const darkLayer = L.tileLayer(
-    'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; OpenStreetMap &copy; CARTO',
-      subdomains: 'abcd', maxZoom: 19
-    });
-  const streetsLayer = L.tileLayer(
-    'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap contributors', maxZoom: 19
-    });
-
-  darkLayer.addTo(APP.map);
-  APP.tileLayer = darkLayer;
-
-  APP.layerControl = L.control.layers(
-    { 'Dark': darkLayer, 'Streets': streetsLayer }, {},
-    { position: 'topright', collapsed: true }
-  ).addTo(APP.map);
-
-  L.control.scale({ imperial: false, position: 'bottomright', maxWidth: 120 }).addTo(APP.map);
-
-  APP.locateControl = L.control.locate({
-    position: 'bottomright', flyTo: true, keepCurrentZoomLevel: false, drawCircle: true,
-    locateOptions: { enableHighAccuracy: true, watch: true, maximumAge: 15000, timeout: 20000 },
-    strings: { title: 'Find my location' }
+  /* ── OPENSTREETMAP STANDARD TILES ──
+     Attribution is REQUIRED and must be visible.
+     Do not hide this. */
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
+    maxZoom: 19,
+    crossOrigin: true
   }).addTo(APP.map);
 
-  APP.map.on('locationfound', e => {
-    APP.geoStatus = 'granted';
-    const meUser = me();
-    meUser.lat = e.latlng.lat; meUser.lng = e.latlng.lng;
-    updateUserMarker(e.latlng, e.accuracy);
-    updateSheetCount();
-  });
-  APP.map.on('locationerror', e => {
-    APP.geoStatus = e.code === 1 ? 'denied' : 'idle';
-    if(e.code === 1){
-      toast('Location off — showing Accra centre', 'warn');
-    }
-  });
+  /* ── Zoom control (bottom-left so it doesn't clash with search) ── */
+  L.control.zoom({ position: 'bottomleft' }).addTo(APP.map);
 
+  /* ── Scale bar ── */
+  L.control.scale({ imperial: false, position: 'bottomright', maxWidth: 120 }).addTo(APP.map);
+
+  /* ── Cluster group ── */
   APP.clusterGroup = L.markerClusterGroup({
-    showCoverageOnHover: false, maxClusterRadius: 48, spiderfyOnMaxZoom: true,
-    disableClusteringAtZoom: 17, chunkedLoading: true, chunkInterval: 200,
-    chunkDelay: 50, iconCreateFunction: createClusterIcon
+    showCoverageOnHover: false,
+    maxClusterRadius: 48,
+    spiderfyOnMaxZoom: true,
+    disableClusteringAtZoom: 17,
+    chunkedLoading: true,
+    iconCreateFunction: createClusterIcon
   });
 
-  /* Courts */
+  /* ── Courts ── */
   DB.courts.forEach(c => {
     const html = `<div class="rx-pin rx-pin--court" style="--c1:hsl(${c.hue},55%,55%);--c2:hsl(${c.hue},55%,35%)">${ico('ball')}</div>`;
     const icon = L.divIcon({ html, className:'', iconSize:[38,38], iconAnchor:[19,19] });
@@ -342,7 +317,7 @@ function initMap(){
     APP.markers.push(m);
   });
 
-  /* Players */
+  /* ── Players ── */
   DB.users.filter(u => u.id !== 'me' && u.lat).forEach(p => {
     const cls = p.avail === 'on' ? '' : p.avail === 'soon' ? 'rx-pin--soon' : '';
     const html = `<div class="rx-pin ${cls}" style="--c1:hsl(${p.hue},60%,58%);--c2:hsl(${p.hue},60%,38%)">${p.initials}<span class="rx-pin__dot"></span></div>`;
@@ -355,7 +330,7 @@ function initMap(){
     APP.markers.push(m);
   });
 
-  /* Shop items */
+  /* ── Shop ── */
   DB.shop.forEach(s => {
     const html = `<div class="rx-pin rx-pin--shop" style="--c1:hsl(${s.hue},60%,58%);--c2:hsl(${s.hue},60%,38%);font-size:18px">${s.emoji}</div>`;
     const icon = L.divIcon({ html, className:'', iconSize:[40,40], iconAnchor:[20,20] });
@@ -368,61 +343,133 @@ function initMap(){
   });
 
   APP.map.addLayer(APP.clusterGroup);
-  applyMapFilter();
 
-  /* User marker */
+  /* ── "You are here" marker ── */
   const meUser = me();
   const meIcon = L.divIcon({
     html: '<div class="rx-me"><div class="rx-me__ring"></div><div class="rx-me__dot"></div></div>',
     className: '', iconSize: [20, 20], iconAnchor: [10, 10]
   });
-  APP.userMarker = L.marker([meUser.lat, meUser.lng], { icon: meIcon, interactive: false, zIndexOffset: 1000 }).addTo(APP.map);
-
-  APP.accuracyCircle = L.circle([meUser.lat, meUser.lng], {
-    radius: 0, color: '#D8FF3D', weight: 1, opacity: 0.4, fillColor: '#D8FF3D', fillOpacity: 0.08,
-    dashArray: '4,6', interactive: false
+  APP.userMarker = L.marker([meUser.lat, meUser.lng], {
+    icon: meIcon, interactive: false, zIndexOffset: 1000
   }).addTo(APP.map);
 
-  startWatchingPosition();
-  setTimeout(() => APP.map.locate({ setView: false, maxZoom: 16 }), 500);
+  APP.accuracyCircle = L.circle([meUser.lat, meUser.lng], {
+    radius: 0, color: '#D8FF3D', weight: 1, opacity: 0.4,
+    fillColor: '#D8FF3D', fillOpacity: 0.08, dashArray: '4,6', interactive: false
+  }).addTo(APP.map);
+
+  /* ── START REAL GPS WATCH ── */
+  startGeolocation();
+
   setTimeout(() => APP.map.invalidateSize(), 200);
 }
 
-function updateUserMarker(latlng, accuracy){
-  if(APP.userMarker) APP.userMarker.setLatLng(latlng);
-  if(APP.accuracyCircle){ APP.accuracyCircle.setLatLng(latlng); APP.accuracyCircle.setRadius(accuracy||30); }
-}
-
-function startWatchingPosition(){
+/* ── REAL DEVICE GEOLOCATION ─────────────────────────
+   Uses watchPosition with enableHighAccuracy: true.
+   This pulls the phone's actual GPS, not IP-based location.
+   ─────────────────────────────────────────────────── */
+function startGeolocation(){
   if(!('geolocation' in navigator)){
     APP.geoStatus = 'unsupported';
-    toast('No location API — showing Accra', 'warn');
+    toast('This device does not support GPS.', 'warn');
     return;
   }
+
+  /* Chrome/Safari block geolocation on file:// — tell the user clearly. */
   if(location.protocol === 'file:'){
     APP.geoStatus = 'unsupported';
-    toast('Run on http://localhost for location', 'warn');
+    toast('Open this on http://localhost or HTTPS for live GPS.', 'warn');
     return;
   }
+
   APP.geoStatus = 'requesting';
-  if(APP.watchId != null){ try{ navigator.geolocation.clearWatch(APP.watchId); }catch(e){} }
-  APP.watchId = navigator.geolocation.watchPosition(
+
+  const opts = {
+    enableHighAccuracy: true,   // force GPS, not IP
+    maximumAge: 0,              // do not use cached position
+    timeout: 15000              // wait up to 15s for a fix
+  };
+
+  /* First fix: centre the map on the user */
+  navigator.geolocation.getCurrentPosition(
     pos => {
       APP.geoStatus = 'granted';
-      const lat = pos.coords.latitude, lng = pos.coords.longitude, acc = pos.coords.accuracy||30;
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      const acc = pos.coords.accuracy || 20;
+
       const meUser = me();
       meUser.lat = lat; meUser.lng = lng;
-      updateUserMarker({ lat, lng }, acc);
-      updateSheetCount();
+
+      APP.userMarker.setLatLng([lat, lng]);
+      APP.accuracyCircle.setLatLng([lat, lng]);
+      APP.accuracyCircle.setRadius(acc);
+
+      APP.map.flyTo([lat, lng], 16, { animate: true, duration: 1.0 });
+      toast('Location locked ✓', 'ok');
     },
     err => {
-      APP.geoStatus = err.code === 1 ? 'denied' : 'idle';
-      if(err.code === 1) toast('Allow location for nearby players', 'warn');
+      APP.geoStatus = err.code === 1 ? 'denied' : 'error';
+      if(err.code === 1){
+        toast('Location blocked. Tap the GPS pill in Me to retry.', 'warn');
+      } else {
+        toast('GPS timeout — check signal.', 'warn');
+      }
     },
-    { enableHighAccuracy: true, maximumAge: 15000, timeout: 20000 }
+    opts
+  );
+
+  /* Continuous watch: update marker every time the device moves */
+  if(APP.geoWatchId != null){ try{ navigator.geolocation.clearWatch(APP.geoWatchId); }catch(e){} }
+
+  APP.geoWatchId = navigator.geolocation.watchPosition(
+    pos => {
+      APP.geoStatus = 'granted';
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      const acc = pos.coords.accuracy || 20;
+
+      const meUser = me();
+      meUser.lat = lat; meUser.lng = lng;
+
+      if(APP.userMarker) APP.userMarker.setLatLng([lat, lng]);
+      if(APP.accuracyCircle){
+        APP.accuracyCircle.setLatLng([lat, lng]);
+        APP.accuracyCircle.setRadius(acc);
+      }
+    },
+    err => {
+      if(err.code === 1) APP.geoStatus = 'denied';
+    },
+    opts
   );
 }
 
+/* ── Fly helpers ── */
+function flyToPlayer(playerId){
+  const p = DB.users.find(u => u.id === playerId);
+  if(!p || !APP.map) return;
+  APP.map.flyTo([p.lat, p.lng], 16, { animate: true, duration: 0.9 });
+  const entry = APP.playerMarkers.find(x => x.data.id === playerId);
+  if(entry) APP.map.once('moveend', () => entry.marker.openPopup());
+}
+function flyToCourt(courtId){
+  const c = DB.courts.find(x => x.id === courtId);
+  if(!c || !APP.map) return;
+  APP.map.flyTo([c.lat, c.lng], 15, { animate: true, duration: 0.9 });
+  const entry = APP.courtMarkers.find(x => x.data.id === courtId);
+  if(entry) APP.map.once('moveend', () => entry.marker.openPopup());
+}
+function flyToShop(shopId){
+  const s = DB.shop.find(x => x.id === shopId);
+  if(!s || !APP.map) return;
+  APP.map.flyTo([s.lat, s.lng], 16, { animate: true, duration: 0.9 });
+  const entry = APP.shopMarkers.find(x => x.data.id === shopId);
+  if(entry) APP.map.once('moveend', () => entry.marker.openPopup());
+}
+
+/* ── Map filter ── */
 function applyMapFilter(){
   if(!APP.clusterGroup) return;
   APP.clusterGroup.clearLayers();
@@ -444,43 +491,6 @@ function applyMapFilter(){
     if(q && !data.title.toLowerCase().includes(q) && !data.place.toLowerCase().includes(q)) return;
     APP.clusterGroup.addLayer(marker);
   });
-  updateSheetCount();
-}
-
-function updateSheetCount(){
-  const el = $('#sheet-count');
-  if(!el) return;
-  const f = APP.mapFilter;
-  let n = 0;
-  if(f === 'all') n = DB.courts.length + (DB.users.length-1) + DB.shop.length;
-  if(f === 'courts') n = DB.courts.length;
-  if(f === 'players') n = DB.users.length-1;
-  if(f === 'shop') n = DB.shop.length;
-  el.textContent = `${n} nearby · ${DB.courts.length} courts`;
-}
-
-function flyToPlayer(playerId){
-  const p = DB.users.find(u => u.id === playerId);
-  if(!p || !APP.map) return;
-  APP.map.flyTo([p.lat, p.lng], 16, { animate: true, duration: 0.9 });
-  const entry = APP.playerMarkers.find(x => x.data.id === playerId);
-  if(entry) APP.map.once('moveend', () => entry.marker.openPopup());
-}
-
-function flyToCourt(courtId){
-  const c = DB.courts.find(x => x.id === courtId);
-  if(!c || !APP.map) return;
-  APP.map.flyTo([c.lat, c.lng], 15, { animate: true, duration: 0.9 });
-  const entry = APP.courtMarkers.find(x => x.data.id === courtId);
-  if(entry) APP.map.once('moveend', () => entry.marker.openPopup());
-}
-
-function flyToShop(shopId){
-  const s = DB.shop.find(x => x.id === shopId);
-  if(!s || !APP.map) return;
-  APP.map.flyTo([s.lat, s.lng], 16, { animate: true, duration: 0.9 });
-  const entry = APP.shopMarkers.find(x => x.data.id === shopId);
-  if(entry) APP.map.once('moveend', () => entry.marker.openPopup());
 }
 
 /* ── Bottom sheet snap ── */
@@ -513,9 +523,8 @@ function mapOverlayHTML(){
       <div class="map-search">
         <div class="map-search__field">
           ${ico('search')}
-          <input id="map-search-input" placeholder="Search courts, players, items…" value="${q}" autocomplete="off">
+          <input id="map-search-input" placeholder="Search courts, players…" value="${q}" autocomplete="off">
         </div>
-        <button class="map-search__btn" id="map-filter-btn" title="Filter">${ico('filter')}</button>
       </div>
       <div class="map-chips" id="map-chips">
         <button class="map-chip ${APP.mapFilter==='all'?'is-on':''}" data-map-filter="all">All</button>
@@ -542,19 +551,6 @@ function playerRow(p){
       </div>
     </div>
     <button class="btn btn--primary btn--sm" data-request="${p.id}">Challenge</button>
-  </div>`;
-}
-
-function shopRow(s){
-  const seller = DB.users.find(u => u.id === s.sellerId);
-  return `<div class="shop-row" data-fly-shop="${s.id}">
-    <div class="shop-row__img" style="--c1:hsl(${s.hue},60%,60%);--c2:hsl(${s.hue},60%,38%)">${s.emoji}</div>
-    <div class="shop-row__main">
-      <div class="shop-row__title">${escapeHTML(s.title)}</div>
-      <div class="shop-row__meta">${escapeHTML(s.cond)} · ${escapeHTML(s.place)}</div>
-      ${seller?`<div class="shop-row__seller">${escapeHTML(seller.name)}</div>`:''}
-    </div>
-    <div class="shop-row__price">${money(s.price)}</div>
   </div>`;
 }
 
@@ -626,38 +622,22 @@ function viewOnboarding(){
 
 function viewHome(){
   const avail = DB.users.filter(u => u.id!=='me' && u.roles).sort((a,b)=>a.utr-b.utr);
-  const f = APP.mapFilter;
-  const shop = DB.shop;
   return `
     <div id="map"></div>
     ${mapOverlayHTML()}
-    <div class="live-strip">
-      <div class="live-pill">
-        <span class="live-pill__dot"></span>
-        <span class="live-pill__text">Health Conscious · Maya O. vs Diego M.</span>
-        <span class="live-pill__score">4–3</span>
-      </div>
-      <div class="live-pill">
-        <span class="live-pill__dot"></span>
-        <span class="live-pill__text">Stanchart · Aiko T. vs Lena F.</span>
-        <span class="live-pill__score">6–4</span>
-      </div>
-    </div>
     <div class="sheet" id="sheet" data-snap="half">
       <div class="sheet__handle-zone"><div class="sheet__handle"></div></div>
       <div class="sheet__head">
         <div>
           <div class="sheet__title">Near you</div>
-          <div class="sheet__sub" id="sheet-count">${avail.length} nearby · ${DB.courts.length} courts</div>
+          <div class="sheet__sub" id="sheet-count">${avail.length} players · ${DB.courts.length} courts</div>
         </div>
         <div class="sheet__actions">
           <button class="icon-btn icon-btn--sm" data-map-recenter title="Centre on me">${ico('locate')}</button>
         </div>
       </div>
       <div class="sheet__scroll">
-        ${(f==='all'||f==='players') ? `<div class="sec-label">Players</div>${avail.map(playerRow).join('')}` : ''}
-        ${(f==='all'||f==='courts') ? `<div class="sec-label">Courts</div>${DB.courts.map(c => `<div class="court-row" data-fly-court="${c.id}"><div class="court-row__dot" style="background:hsl(${c.hue},60%,55%)"></div><div class="court-row__main"><div class="court-row__name">${escapeHTML(c.name)}</div><div class="court-row__meta">★ ${c.rating} · ${c.surface} · ${money(c.price)}/hr</div></div></div>`).join('')}` : ''}
-        ${(f==='all'||f==='shop') ? `<div class="sec-label">Shop</div>${shop.slice(0,4).map(shopRow).join('')}` : ''}
+        ${avail.map(playerRow).join('')}
       </div>
     </div>`;
 }
@@ -769,7 +749,7 @@ function viewProfile(){
           <span class="pill">${roleBadges(u)||'Player'}</span>
           <span class="pill">${u.hand}-handed</span>
           <span class="pill">${u.surface}</span>
-          <span class="pill pill--geo ${geoClass}">GPS ${geoLabel}</span>
+          <span class="pill pill--geo ${geoClass}" data-gps-retry>GPS ${geoLabel}</span>
         </div>
       </div>
     </div>
@@ -791,7 +771,6 @@ function viewProfile(){
     <button class="menu-row" data-settings-item="location">
       <div class="menu-row__ico">${ico('locate')}</div>
       <div class="menu-row__main"><div class="menu-row__t">Location services</div><div class="menu-row__s">Status: ${geoLabel}</div></div>
-      ${ico('chev')||''}
     </button>
     <button class="menu-row" data-settings-item="notifications">
       <div class="menu-row__ico">${ico('bell')}</div>
@@ -886,7 +865,7 @@ function bindOnboarding(){
   };
 }
 
-/* ── Popups (generic) ───────────────────────────────── */
+/* ── Popups ─────────────────────────────────────────── */
 function sheetPopup({title, body, actions}){
   const layer = $('#layer');
   layer.innerHTML = `
@@ -988,13 +967,11 @@ function sellItemPopup(){
   });
 }
 
-/* ── Global delegated event handlers ────────────────── */
+/* ── Delegated events ───────────────────────────────── */
 document.addEventListener('click', e => {
-  /* Tabs */
   const tab = e.target.closest('[data-tab]');
   if(tab){ APP.tab = tab.dataset.tab; render(); return; }
 
-  /* Gate */
   const gate = e.target.closest('[data-gate]');
   if(gate){
     if(gate.dataset.gate === 'player'){
@@ -1006,7 +983,6 @@ document.addEventListener('click', e => {
     return;
   }
 
-  /* Map filter chips */
   const chip = e.target.closest('[data-map-filter]');
   if(chip){
     APP.mapFilter = chip.dataset.mapFilter;
@@ -1015,21 +991,18 @@ document.addEventListener('click', e => {
     return;
   }
 
-  /* Recenter on me */
   if(e.target.closest('[data-map-recenter]')){
-    if(APP.map && me().lat){
-      APP.map.flyTo([me().lat, me().lng], 15, { duration: 0.9 });
+    if(APP.map && me().lat && me().lng){
+      APP.map.flyTo([me().lat, me().lng], 16, { duration: 0.9 });
     } else {
-      toast('Location not available');
+      toast('Waiting for GPS…');
     }
     return;
   }
 
-  /* Fly to player (from sheet) */
   const flyP = e.target.closest('[data-fly-player]');
   if(flyP){ flyToPlayer(flyP.dataset.flyPlayer); return; }
 
-  /* Fly to court */
   const flyC = e.target.closest('[data-fly-court]');
   if(flyC){
     if(APP.screen !== 'app' || APP.tab !== 'home'){
@@ -1041,11 +1014,6 @@ document.addEventListener('click', e => {
     return;
   }
 
-  /* Fly to shop */
-  const flyS = e.target.closest('[data-fly-shop]');
-  if(flyS){ flyToShop(flyS.dataset.flyShop); return; }
-
-  /* Fly to player from players tab */
   const flyPT = e.target.closest('[data-fly-player-tab]');
   if(flyPT){
     APP.screen='app'; APP.tab='home'; render();
@@ -1053,43 +1021,25 @@ document.addEventListener('click', e => {
     return;
   }
 
-  /* Challenge / request */
   const req = e.target.closest('[data-request]');
-  if(req){
-    challengePopup(req.dataset.request);
-    return;
-  }
+  if(req){ challengePopup(req.dataset.request); return; }
 
-  /* Send challenge confirmation */
   const sendChal = e.target.closest('[data-send-challenge]');
-  if(sendChal){
-    closeLayer();
-    toast('Challenge sent 🎾');
-    return;
-  }
+  if(sendChal){ closeLayer(); toast('Challenge sent 🎾'); return; }
 
-  /* Chat popup trigger */
   const chat = e.target.closest('[data-chat]');
   if(chat){ chatPopup(chat.dataset.chat); return; }
 
-  /* Send chat */
   const sendChat = e.target.closest('[data-send-chat]');
   if(sendChat){
     const msg = $('#chat-msg');
     if(msg && msg.value.trim().length === 0){ toast('Type a message'); return; }
-    closeLayer();
-    toast('Message sent 💬');
-    return;
+    closeLayer(); toast('Message sent 💬'); return;
   }
 
-  /* Book court */
   const book = e.target.closest('[data-book-court]');
-  if(book){
-    bookCourtPopup(book.dataset.bookCourt);
-    return;
-  }
+  if(book){ bookCourtPopup(book.dataset.bookCourt); return; }
 
-  /* Confirm booking */
   const confirmBook = e.target.closest('[data-confirm-booking]');
   if(confirmBook){
     const c = DB.courts.find(x => x.id === confirmBook.dataset.confirmBooking);
@@ -1104,25 +1054,20 @@ document.addEventListener('click', e => {
     return;
   }
 
-  /* Book day/time chips */
   const bookDay = e.target.closest('[data-book-day]');
   if(bookDay){
     bookDay.parentElement.querySelectorAll('.chip').forEach(c => c.classList.remove('is-on'));
-    bookDay.classList.add('is-on');
-    return;
+    bookDay.classList.add('is-on'); return;
   }
   const bookTime = e.target.closest('[data-book-time]');
   if(bookTime){
     bookTime.parentElement.querySelectorAll('.chip').forEach(c => c.classList.remove('is-on'));
-    bookTime.classList.add('is-on');
-    return;
+    bookTime.classList.add('is-on'); return;
   }
 
-  /* Shop — buy */
   const buy = e.target.closest('[data-buy]');
   if(buy){ buyShopPopup(buy.dataset.buy); return; }
 
-  /* Contact seller */
   const contact = e.target.closest('[data-contact-seller]');
   if(contact){
     const s = DB.shop.find(x => x.id === contact.dataset.contactSeller);
@@ -1132,32 +1077,23 @@ document.addEventListener('click', e => {
     return;
   }
 
-  /* Sell item */
-  if(e.target.closest('[data-sell-item]')){
-    sellItemPopup();
-    return;
-  }
+  if(e.target.closest('[data-sell-item]')){ sellItemPopup(); return; }
 
-  /* Submit listing */
   const submitListing = e.target.closest('[data-submit-listing]');
   if(submitListing){
     const title = $('#sell-title')?.value.trim();
     const price = parseFloat($('#sell-price')?.value||'0');
     const cond = $('#sell-cond')?.value || 'Used';
     if(!title || !price){ toast('Fill title and price'); return; }
-    const id = 's' + (DB.shop.length+1) + Date.now().toString(36).slice(-3);
     DB.shop.unshift({
-      id, title, price, cond,
-      emoji:'🎾', hue:158, sellerId:'me', place: me().city || 'Accra',
+      id: 's' + (DB.shop.length+1) + Date.now().toString(36).slice(-3),
+      title, price, cond, emoji:'🎾', hue:158,
+      sellerId:'me', place: me().city || 'Accra',
       lat: me().lat || ACCRA_CENTER.lat, lng: me().lng || ACCRA_CENTER.lng
     });
-    closeLayer();
-    toast('Listing published 🎾');
-    render();
-    return;
+    closeLayer(); toast('Listing published 🎾'); render(); return;
   }
 
-  /* Notifications */
   if(e.target.closest('[data-notifications]')){
     sheetPopup({
       title: 'Notifications',
@@ -1169,7 +1105,6 @@ document.addEventListener('click', e => {
     return;
   }
 
-  /* Top up */
   if(e.target.closest('[data-topup]')){
     sheetPopup({
       title: 'Top up wallet',
@@ -1195,13 +1130,11 @@ document.addEventListener('click', e => {
     const onChip = $('[data-topup-amount].is-on');
     const amt = onChip ? parseInt(onChip.dataset.topupAmount) : 25;
     me().wallet += amt;
-    closeLayer();
-    toast(`Wallet topped up +$${amt}`);
+    closeLayer(); toast(`Wallet topped up +$${amt}`);
     if(APP.tab==='profile') render();
     return;
   }
 
-  /* Edit profile */
   if(e.target.closest('[data-edit-profile]')){
     sheetPopup({
       title: 'Edit profile',
@@ -1217,11 +1150,15 @@ document.addEventListener('click', e => {
     const c = $('#edit-city')?.value.trim();
     if(n) { me().name = n; me().initials = n.split(' ').map(w=>w[0]).slice(0,2).join('').toUpperCase(); }
     if(c) me().city = c;
-    closeLayer(); render(); toast('Profile updated');
+    closeLayer(); render(); toast('Profile updated'); return;
+  }
+
+  if(e.target.closest('[data-gps-retry]')){
+    if(APP.map) APP.map.locate({ setView: true, maxZoom: 16, enableHighAccuracy: true });
+    else startGeolocation();
     return;
   }
 
-  /* Settings items */
   const settings = e.target.closest('[data-settings-item]');
   if(settings){
     const item = settings.dataset.settingsItem;
@@ -1230,17 +1167,13 @@ document.addEventListener('click', e => {
         toast('Open browser settings → allow location for this site');
       } else {
         toast('GPS: ' + (APP.geoStatus || 'checking'));
-        if(APP.map) APP.map.locate({ setView: true, maxZoom: 16 });
+        if(APP.map) APP.map.locate({ setView: true, maxZoom: 16, enableHighAccuracy: true });
       }
-    } else if(item === 'notifications'){
-      toast('Match invites, chats: ON');
-    } else {
-      toast('RUBIX Tennis 2.0 · Accra');
-    }
+    } else if(item === 'notifications'){ toast('Match invites, chats: ON'); }
+    else { toast('RUBIX Tennis 2.0 · Accra'); }
     return;
   }
 
-  /* Tournament tap */
   const tourney = e.target.closest('[data-tourney]');
   if(tourney){
     const t = DB.tournaments.find(x => x.id === tourney.dataset.tourney);
@@ -1257,17 +1190,11 @@ document.addEventListener('click', e => {
     return;
   }
   const joinTourney = e.target.closest('[data-join-tourney]');
-  if(joinTourney){
-    closeLayer();
-    toast('Registered for tournament 🏆');
-    return;
-  }
+  if(joinTourney){ closeLayer(); toast('Registered for tournament 🏆'); return; }
 
-  /* Scrim / close */
   if(e.target.closest('[data-close]')){ closeLayer(); return; }
 });
 
-/* Keyboard: Escape closes popups */
 document.addEventListener('keydown', e => { if(e.key === 'Escape') closeLayer(); });
 
 /* ── Boot ───────────────────────────────────────────── */
