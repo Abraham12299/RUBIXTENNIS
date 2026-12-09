@@ -1,5 +1,5 @@
 /* ============================================================
-   RUBIX TENNIS 2.0 — stylesheet
+   RUBIX TENNIS — stylesheet
    ============================================================ */
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{
@@ -136,7 +136,6 @@ img{display:block;max-width:100%}
 .btn--sm{padding:9px 15px;border-radius:12px;font-size:12px}
 .btn--block{width:100%}
 .btn:disabled{opacity:.42;pointer-events:none}
-.btn.is-sent{background:#EFF2EC;color:var(--muted);box-shadow:none}
 
 /* BADGES */
 .badge{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:10px;
@@ -268,17 +267,6 @@ img{display:block;max-width:100%}
 .shop-card__meta{font-size:11px;color:var(--muted);font-weight:600;margin-top:4px}
 .shop-card__price{font-size:17px;font-weight:900;letter-spacing:-.03em;color:var(--navy);flex:0 0 auto}
 
-.shop-row{display:flex;gap:12px;padding:10px;border-radius:14px;align-items:center;cursor:pointer}
-.shop-row:active{background:#F5F7F2}
-.shop-row__img{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;
-  font-size:22px;background:linear-gradient(140deg,var(--c1),var(--c2));flex:0 0 auto}
-.shop-row__main{flex:1;min-width:0}
-.shop-row__title{font-size:12.5px;font-weight:800;letter-spacing:-.02em;
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.shop-row__meta{font-size:10.5px;color:var(--muted);font-weight:600;margin-top:3px}
-.shop-row__seller{font-size:10px;color:var(--muted);font-weight:700;margin-top:2px}
-.shop-row__price{font-size:13px;font-weight:900;letter-spacing:-.02em;flex:0 0 auto}
-
 /* MENU ROW */
 .menu-row{display:flex;align-items:center;gap:13px;background:#fff;border-radius:18px;
   padding:15px 16px;margin-bottom:9px;box-shadow:var(--shadow);transition:transform .15s;
@@ -328,19 +316,21 @@ img{display:block;max-width:100%}
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .toast.is-on{opacity:1;transform:translate(-50%,0)}
 .toast--warn{background:#B23B24}
+.toast--ok{background:#12924F}
 
 /* ============================================================
-   MAP + LEAFLET
+   MAP + OSM
    ============================================================ */
 #map{position:absolute;inset:0;z-index:1;background:#060B14}
 .leaflet-container{background:#060B14;font-family:'Inter',sans-serif}
-.leaflet-control-attribution{background:rgba(10,18,32,.75)!important;
-  color:rgba(255,255,255,.35)!important;font-size:9px!important;
+
+/* Attribution — REQUIRED for OSM */
+.leaflet-control-attribution{background:rgba(10,18,32,.85)!important;
+  color:rgba(255,255,255,.6)!important;font-size:9px!important;
   border-radius:8px 0 0 0;padding:4px 8px!important;backdrop-filter:blur(8px)}
-.leaflet-control-attribution a{color:rgba(216,255,61,.5)!important}
+.leaflet-control-attribution a{color:rgba(216,255,61,.8)!important}
 
-.leaflet-tile-pane{filter:brightness(.55) saturate(.7) hue-rotate(5deg)}
-
+/* Custom pins */
 .rx-pin{position:relative;width:44px;height:44px;border-radius:14px;
   display:grid;place-items:center;font-weight:900;font-size:12px;color:#fff;
   background:linear-gradient(140deg,var(--c1),var(--c2));
@@ -352,7 +342,7 @@ img{display:block;max-width:100%}
 .rx-pin__dot{position:absolute;bottom:-5px;right:-5px;width:12px;height:12px;
   border-radius:50%;background:var(--ok);border:2px solid #060B14;
   box-shadow:0 0 6px rgba(37,194,110,.6)}
-.rx-pin--soon .rx-pin__dot{background:var(--amber);box-shadow:0 0 6px rgba(245,166,35,.6)}
+.rx-pin--soon .rx-pin__dot{background:var(--amber)}
 .rx-pin--court{width:38px;height:38px;border-radius:12px;
   background:linear-gradient(140deg,#1F2D44,#0F1827);
   border-color:rgba(216,255,61,.6);
@@ -398,31 +388,19 @@ img{display:block;max-width:100%}
 .rx-popup__btns{display:flex;gap:8px}
 .rx-popup__btns .btn{flex:1;padding:9px 12px;font-size:11.5px;border-radius:11px}
 
-/* Locate control */
-.leaflet-control-locate{background:rgba(10,18,32,.92)!important;
+/* Zoom control */
+.leaflet-control-zoom{background:rgba(10,18,32,.92)!important;
   border:1px solid rgba(255,255,255,.1)!important;border-radius:14px!important;
   box-shadow:0 8px 28px rgba(0,0,0,.5)!important;backdrop-filter:blur(20px);
-  margin-right:12px!important;margin-bottom:12px!important}
-.leaflet-control-locate a{color:var(--green)!important;width:44px!important;height:44px!important;
-  display:grid!important;place-items:center!important;border-radius:14px!important}
-.leaflet-control-locate a:hover{background:rgba(216,255,61,.1)!important}
-.leaflet-control-locate.active a{color:var(--navy)!important;background:var(--green)!important}
-
-/* Layer control */
-.leaflet-control-layers{background:rgba(10,18,32,.92)!important;
-  border:1px solid rgba(255,255,255,.1)!important;border-radius:14px!important;
-  box-shadow:0 8px 28px rgba(0,0,0,.5)!important;backdrop-filter:blur(20px);
-  color:#fff!important;font-size:11px!important;font-weight:600!important;
-  margin-top:12px!important;margin-right:12px!important}
-.leaflet-control-layers-toggle{width:44px!important;height:44px!important;
-  background-size:22px 22px!important;filter:invert(1) hue-rotate(180deg)}
-.leaflet-control-layers-expanded{padding:12px 14px!important;border-radius:14px!important}
-.leaflet-control-layers label{display:flex!important;align-items:center!important;
-  gap:8px!important;padding:5px 0!important;cursor:pointer}
-.leaflet-control-layers input[type="radio"]{accent-color:var(--green)}
+  margin-left:12px!important;margin-bottom:12px!important}
+.leaflet-control-zoom a{color:var(--green)!important;width:42px!important;height:42px!important;
+  line-height:42px!important;font-size:20px!important;border-radius:0!important}
+.leaflet-control-zoom a:first-child{border-radius:14px 14px 0 0!important}
+.leaflet-control-zoom a:last-child{border-radius:0 0 14px 14px!important}
+.leaflet-control-zoom a:hover{background:rgba(216,255,61,.1)!important}
 
 /* Scale */
-.leaflet-control-scale-line{background:rgba(10,18,32,.75)!important;color:#fff!important;
+.leaflet-control-scale-line{background:rgba(10,18,32,.85)!important;color:#fff!important;
   border-color:rgba(255,255,255,.2)!important;font-size:9px!important;
   font-weight:700!important;padding:2px 6px!important;border-radius:4px!important;
   backdrop-filter:blur(8px)}
@@ -439,11 +417,6 @@ img{display:block;max-width:100%}
 .map-search__field svg{width:17px;height:17px;color:var(--green);flex:0 0 auto}
 .map-search__field input{flex:1;font-size:13px;font-weight:600;color:#fff;min-width:0}
 .map-search__field input::placeholder{color:rgba(255,255,255,.4)}
-.map-search__btn{width:48px;height:48px;border-radius:16px;
-  background:rgba(10,18,32,.92);backdrop-filter:blur(20px);
-  border:1px solid rgba(255,255,255,.1);color:var(--green);
-  display:grid;place-items:center;box-shadow:0 8px 28px rgba(0,0,0,.5)}
-.map-search__btn svg{width:18px;height:18px}
 
 .map-chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;
   margin:0 -14px;padding:0 14px 4px}
@@ -474,25 +447,6 @@ img{display:block;max-width:100%}
 .sheet__scroll{flex:1;overflow-y:auto;padding:0 12px 20px;scrollbar-width:none}
 .sheet__scroll::-webkit-scrollbar{display:none}
 
-.sec-label{font-size:10px;font-weight:900;letter-spacing:.14em;color:var(--muted);
-  text-transform:uppercase;padding:12px 10px 6px}
-
-/* Live strip */
-.live-strip{position:absolute;left:12px;right:12px;bottom:calc(47% + 10px);z-index:550;
-  display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;pointer-events:none;
-  padding-bottom:2px}
-.live-strip::-webkit-scrollbar{display:none}
-.live-strip > *{pointer-events:auto}
-.live-pill{flex:0 0 auto;display:flex;align-items:center;gap:8px;
-  background:rgba(10,18,32,.9);backdrop-filter:blur(20px);
-  border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:10px 13px;
-  box-shadow:0 6px 24px rgba(0,0,0,.45)}
-.live-pill__dot{width:7px;height:7px;border-radius:50%;background:var(--red);
-  box-shadow:0 0 0 3px rgba(240,85,61,.25);animation:livePulse 1.6s infinite}
-@keyframes livePulse{0%,100%{opacity:1}50%{opacity:.35}}
-.live-pill__text{font-size:11.5px;font-weight:700;color:#fff;white-space:nowrap}
-.live-pill__score{font-size:11.5px;font-weight:900;color:var(--green);letter-spacing:-.02em}
-
 /* Player rows */
 .prow{display:flex;align-items:center;gap:12px;padding:11px 10px;
   border-radius:16px;transition:background .15s;cursor:pointer}
@@ -504,15 +458,6 @@ img{display:block;max-width:100%}
   display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .prow__utr{font-size:10.5px;font-weight:900;padding:2px 7px;border-radius:7px;
   background:var(--navy);color:var(--green);letter-spacing:.02em}
-
-/* Court row in sheet */
-.court-row{display:flex;gap:12px;padding:11px 10px;border-radius:16px;
-  align-items:center;cursor:pointer;transition:background .15s}
-.court-row:active{background:#F5F7F2}
-.court-row__dot{width:36px;height:36px;border-radius:12px;flex:0 0 auto}
-.court-row__main{flex:1;min-width:0}
-.court-row__name{font-size:12.5px;font-weight:800;letter-spacing:-.02em}
-.court-row__meta{font-size:10.5px;color:var(--muted);font-weight:600;margin-top:3px}
 
 .player-card{display:flex;align-items:center;gap:12px;background:#fff;
   border-radius:18px;padding:14px;margin-bottom:10px;box-shadow:var(--shadow);cursor:pointer}
@@ -529,7 +474,4 @@ img{display:block;max-width:100%}
 /* Helpers */
 .lvl{font-size:10px;font-weight:900;padding:2.5px 7px;border-radius:8px;
   background:var(--green);color:var(--navy);letter-spacing:.02em}
-.dot{width:7px;height:7px;border-radius:50%;flex:0 0 auto}
-.dot--on{background:var(--ok);box-shadow:0 0 0 3px rgba(37,194,110,.18)}
-.dot--soon{background:var(--amber)}
 ::selection{background:rgba(216,255,61,.3)}
